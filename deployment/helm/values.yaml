@@ -1,11 +1,11 @@
+# Deprecated: resources use .Release.Namespace by default.
+# Set only to pin an explicit namespace (overrides .Release.Namespace).
+namespace: ""
+
 # Image configuration
 image: ghcr.io/floryn08/homelab-alm:1.5.34
 imagePullPolicy: IfNotPresent
 imagePullSecrets: []
-
-# Deprecated: resources use .Release.Namespace by default.
-# Set only to pin an explicit namespace (overrides .Release.Namespace).
-namespace: ""
 
 replicaCount: 1
 revisionHistoryLimit: 1
@@ -35,6 +35,7 @@ securityContext:
     type: RuntimeDefault
 
 containerSecurityContext:
+  privileged: false
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
