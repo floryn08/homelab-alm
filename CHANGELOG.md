@@ -1,3 +1,9 @@
+## [1.5.35](https://github.com/floryn08/homelab-alm/compare/v1.5.34...v1.5.35) (2026-12-28)
+
+### Bug Fixes
+
+* **chart:** make namespace and Vault settings configurable and harden deployment ([#53](https://github.com/floryn08/homelab-alm/issues/53)) ([86fe259](https://github.com/floryn08/homelab-alm/commit/86fe2598e1b49738198dd0eba4036ebc6d708a66))
+
 ## [1.5.34](https://github.com/floryn08/homelab-alm/compare/v1.5.33...v1.5.34) (2026-10-30)
 
 
