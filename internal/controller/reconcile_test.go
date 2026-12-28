@@ -151,7 +151,7 @@ func TestCertificateRequestReconcileBecomesReady(t *testing.T) {
 	if len(cert.OwnerReferences) != 1 || cert.OwnerReferences[0].Name != cr.Name || cert.OwnerReferences[0].Controller == nil || !*cert.OwnerReferences[0].Controller {
 		t.Errorf("OwnerReferences = %+v", cert.OwnerReferences)
 	}
-	if cert.Labels["app.kubernetes.io/managed-by"] != "homelab-alm" {
+	if cert.Labels["app.kubernetes.io/managed-by"] != testManagedBy {
 		t.Errorf("managed-by label = %q", cert.Labels["app.kubernetes.io/managed-by"])
 	}
 
@@ -171,7 +171,7 @@ func TestCertificateRequestReconcileBecomesReady(t *testing.T) {
 	cert.Status.Conditions = []certmanagerv1.CertificateCondition{{
 		Type:   certmanagerv1.CertificateConditionReady,
 		Status: cmmeta.ConditionTrue,
-		Reason: "Ready",
+		Reason: ConditionReady,
 	}}
 	if err := cl.Status().Update(ctx, &cert); err != nil {
 		t.Fatalf("update Certificate status: %v", err)
@@ -443,6 +443,114 @@ func TestIngressRequestVaultError(t *testing.T) {
 	}
 }
 
+func TestCertificateReadyRequiresCurrentGeneration(t *testing.T) {
+	certificate := func(generation, observedGeneration int64, status cmmeta.ConditionStatus) *certmanagerv1.Certificate {
+		cert := &certmanagerv1.Certificate{ObjectMeta: metav1.ObjectMeta{Generation: generation}}
+		if status != "" {
+			cert.Status.Conditions = []certmanagerv1.CertificateCondition{{
+				Type:               certmanagerv1.CertificateConditionReady,
+				Status:             status,
+				Reason:             "Ready",
+				ObservedGeneration: observedGeneration,
+			}}
+		}
+		return cert
+	}
+	tests := []struct {
+		name string
+		cert *certmanagerv1.Certificate
+		want bool
+	}{
+		{name: "no conditions", cert: certificate(2, 0, ""), want: false},
+		{name: "stale observed generation", cert: certificate(2, 1, cmmeta.ConditionTrue), want: false},
+		{name: "current observed generation", cert: certificate(2, 2, cmmeta.ConditionTrue), want: true},
+		{name: "legacy zero observed generation", cert: certificate(2, 0, cmmeta.ConditionTrue), want: true},
+		{name: "not ready", cert: certificate(2, 2, cmmeta.ConditionFalse), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := certificateReady(tt.cert); got != tt.want {
+				t.Errorf("certificateReady() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCertificateRequestNotReadyAfterSpecChange(t *testing.T) {
+	ctx := context.Background()
+	cr := certificateRequestObject()
+	cr.UID = types.UID("cr-uid")
+	cert := &certmanagerv1.Certificate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       testWebCertName,
+			Namespace:  testNamespace,
+			Generation: 1,
+			Labels: map[string]string{
+				"app.kubernetes.io/name":       testManagedBy,
+				"app.kubernetes.io/managed-by": testManagedBy,
+				"app.kubernetes.io/instance":   cr.Name,
+			},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cr, networkingv1.GroupVersion.WithKind("CertificateRequest"))},
+		},
+		Spec: certmanagerv1.CertificateSpec{
+			SecretName:           testSecretName,
+			RevisionHistoryLimit: int32Ptr(1),
+			IssuerRef:            cmmeta.IssuerReference{Name: DefaultIssuerName, Kind: DefaultIssuerKind},
+			CommonName:           testWebFQDN,
+			DNSNames:             []string{testWebFQDN},
+			Subject: &certmanagerv1.X509Subject{
+				Organizations:       []string{testDomain},
+				OrganizationalUnits: []string{testNamespace},
+			},
+		},
+	}
+	cl := newTestClient(t, cr, cert)
+	cert.Status.Conditions = []certmanagerv1.CertificateCondition{{
+		Type:               certmanagerv1.CertificateConditionReady,
+		Status:             cmmeta.ConditionTrue,
+		Reason:             "Ready",
+		ObservedGeneration: 1,
+	}}
+	if err := cl.Status().Update(ctx, cert); err != nil {
+		t.Fatalf("set initial Certificate status: %v", err)
+	}
+
+	// Change the desired Certificate spec (issuer) while the old Ready
+	// condition still describes generation 1.
+	cr.Spec.IssuerName = testCustomIssuer
+	if err := cl.Update(ctx, cr); err != nil {
+		t.Fatalf("update CertificateRequest spec: %v", err)
+	}
+	reconciler := &CertificateRequestReconciler{
+		Client: cl,
+		Scheme: cl.Scheme(),
+		Vault:  &fakeDomainReader{domain: testDomain},
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	var storedCR networkingv1.CertificateRequest
+	if err := cl.Get(ctx, types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}, &storedCR); err != nil {
+		t.Fatal(err)
+	}
+	if storedCR.Status.Ready {
+		t.Errorf("Ready = true from a stale Certificate condition after spec change")
+	}
+	condition := getReadyCondition(t, storedCR.Status.Conditions)
+	if condition.Status != metav1.ConditionFalse || condition.Reason != ReasonCertificateNotReady {
+		t.Errorf("condition = %+v", condition)
+	}
+
+	var storedCert certmanagerv1.Certificate
+	if err := cl.Get(ctx, types.NamespacedName{Name: testWebCertName, Namespace: testNamespace}, &storedCert); err != nil {
+		t.Fatal(err)
+	}
+	if storedCert.Spec.IssuerRef.Name != testCustomIssuer {
+		t.Errorf("Certificate issuerRef.Name = %q, want custom-issuer", storedCert.Spec.IssuerRef.Name)
+	}
+}
+
 func TestOptionsDefaultsAndCustomValues(t *testing.T) {
 	opts := Options{}.withDefaults()
 	if opts.DefaultVaultPath != "kv/data/domains" || opts.DefaultIssuerName != "ca-issuer" || opts.DefaultEntrypoint != "web" || opts.RequeueAfter != time.Hour {
@@ -458,7 +566,7 @@ func TestOptionsDefaultsAndCustomValues(t *testing.T) {
 		Vault:  reader,
 		Options: Options{
 			DefaultVaultPath:  "kv/data/custom",
-			DefaultIssuerName: "custom-issuer",
+			DefaultIssuerName: testCustomIssuer,
 			DefaultIssuerKind: testIssuerKind,
 			RequeueAfter:      time.Minute,
 		},
@@ -473,7 +581,7 @@ func TestOptionsDefaultsAndCustomValues(t *testing.T) {
 	if err := cl.Get(ctx, types.NamespacedName{Name: testWebCertName, Namespace: testNamespace}, &cert); err != nil {
 		t.Fatal(err)
 	}
-	if cert.Spec.IssuerRef.Name != "custom-issuer" || cert.Spec.IssuerRef.Kind != testIssuerKind {
+	if cert.Spec.IssuerRef.Name != testCustomIssuer || cert.Spec.IssuerRef.Kind != testIssuerKind {
 		t.Errorf("issuerRef = %+v", cert.Spec.IssuerRef)
 	}
 }

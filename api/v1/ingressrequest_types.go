@@ -25,8 +25,8 @@ import (
 
 // IngressRequestSpec defines the desired state of IngressRequest.
 type IngressRequestSpec struct {
-	// Vault path to read domain configuration from
-	// +kubebuilder:default="kv/data/domains"
+	// Vault path to read domain configuration from (optional; defaults to the
+	// operator's --default-vault-path, normally kv/data/domains)
 	VaultPath string `json:"vaultPath,omitempty"`
 
 	// The subdomain to prepend to the domain

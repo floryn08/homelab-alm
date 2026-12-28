@@ -78,14 +78,14 @@ func (r *CertificateRequestReconciler) Reconcile(ctx context.Context, req ctrl.R
 	}
 
 	cert := r.buildCertificate(&cr, fqdn, baseDomain)
-	cert, err = r.createOrUpdateCertificate(ctx, &cr, cert)
+	cert, specChanged, err := r.createOrUpdateCertificate(ctx, &cr, cert)
 	if err != nil {
 		logger.Error(err, "failed to create or update Certificate")
 		r.updateErrorStatus(ctx, &cr, err)
 		return ctrl.Result{}, err
 	}
 
-	if certificateReady(cert) {
+	if !specChanged && certificateReady(cert) {
 		logger.Info("Successfully reconciled Certificate", "fqdn", fqdn)
 		return r.updateStatus(ctx, &cr, fqdn, true, ReasonReconciled, "Certificate is Ready")
 	}
@@ -174,8 +174,9 @@ func (r *CertificateRequestReconciler) buildCertificate(cr *networkingv1.Certifi
 
 // createOrUpdateCertificate creates the Certificate or updates only the spec
 // of an existing Certificate owned by this request. Existing labels and
-// annotations are preserved, and unowned resources are never adopted.
-func (r *CertificateRequestReconciler) createOrUpdateCertificate(ctx context.Context, cr *networkingv1.CertificateRequest, desired *certmanagerv1.Certificate) (*certmanagerv1.Certificate, error) {
+// annotations are preserved, and unowned resources are never adopted. The
+// boolean reports whether the desired spec changed in this reconcile.
+func (r *CertificateRequestReconciler) createOrUpdateCertificate(ctx context.Context, cr *networkingv1.CertificateRequest, desired *certmanagerv1.Certificate) (*certmanagerv1.Certificate, bool, error) {
 	logger := log.FromContext(ctx)
 
 	var existing certmanagerv1.Certificate
@@ -183,39 +184,47 @@ func (r *CertificateRequestReconciler) createOrUpdateCertificate(ctx context.Con
 	if k8serrors.IsNotFound(err) {
 		desired.Labels = ensureManagedLabels(desired.Labels, cr.Name)
 		if err := ctrl.SetControllerReference(cr, desired, r.Scheme); err != nil {
-			return nil, fmt.Errorf("failed to set controller reference on Certificate: %w", err)
+			return nil, false, fmt.Errorf("failed to set controller reference on Certificate: %w", err)
 		}
 		if err := r.Create(ctx, desired); err != nil {
-			return nil, fmt.Errorf("failed to create Certificate: %w", err)
+			return nil, false, fmt.Errorf("failed to create Certificate: %w", err)
 		}
 		logger.Info("Created Certificate", "name", desired.Name, "namespace", desired.Namespace)
-		return desired, nil
+		return desired, true, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to get existing Certificate: %w", err)
+		return nil, false, fmt.Errorf("failed to get existing Certificate: %w", err)
 	}
 
 	if !metav1.IsControlledBy(&existing, cr) {
-		return nil, fmt.Errorf("%w: Certificate %s/%s", ErrOwnershipConflict, existing.Namespace, existing.Name)
+		return nil, false, fmt.Errorf("%w: Certificate %s/%s", ErrOwnershipConflict, existing.Namespace, existing.Name)
 	}
 
 	old := existing.DeepCopy()
 	existing.Spec = desired.Spec
 	existing.Labels = ensureManagedLabels(existing.Labels, cr.Name)
-	if equality.Semantic.DeepEqual(old.Spec, existing.Spec) && equality.Semantic.DeepEqual(old.Labels, existing.Labels) {
-		return &existing, nil
+	specChanged := !equality.Semantic.DeepEqual(old.Spec, existing.Spec)
+	if !specChanged && equality.Semantic.DeepEqual(old.Labels, existing.Labels) {
+		return &existing, false, nil
 	}
 	if err := r.Update(ctx, &existing); err != nil {
-		return nil, fmt.Errorf("failed to update Certificate: %w", err)
+		return nil, false, fmt.Errorf("failed to update Certificate: %w", err)
 	}
 	logger.Info("Updated Certificate", "name", existing.Name, "namespace", existing.Namespace)
-	return &existing, nil
+	return &existing, specChanged, nil
 }
 
 func certificateReady(cert *certmanagerv1.Certificate) bool {
 	for _, condition := range cert.Status.Conditions {
 		if condition.Type == certmanagerv1.CertificateConditionReady && condition.Status == cmmeta.ConditionTrue {
-			return true
+			// cert-manager sets ObservedGeneration on Ready conditions. A
+			// condition from an older generation is stale and cannot mark a
+			// changed Certificate spec Ready. ObservedGeneration==0 is allowed
+			// for older cert-manager versions that omitted it.
+			if condition.ObservedGeneration == 0 || condition.ObservedGeneration == cert.Generation {
+				return true
+			}
+			return false
 		}
 	}
 	return false

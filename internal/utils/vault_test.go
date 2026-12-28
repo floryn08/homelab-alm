@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const testProdDomainKey = "prodDomain"
+const (
+	testProdDomainKey = "prodDomain"
+	testToken         = "test-token"
+)
 
 type fakeVault struct {
 	mu          sync.Mutex
@@ -60,7 +63,7 @@ func newFakeReader(t *testing.T, fake *fakeVault, opts VaultOptions) *VaultReade
 		opts.Address = server.URL
 	}
 	if opts.Token == "" {
-		opts.Token = "test-token"
+		opts.Token = testToken
 	}
 	if opts.Timeout == 0 {
 		opts.Timeout = time.Second
@@ -89,7 +92,7 @@ func TestReadDomainSuccess(t *testing.T) {
 	if fake.requestPath != "/v1/kv/data/domains" {
 		t.Errorf("request path = %q", fake.requestPath)
 	}
-	if fake.lastToken != "test-token" {
+	if fake.lastToken != testToken {
 		t.Errorf("token header = %q", fake.lastToken)
 	}
 }
@@ -107,6 +110,15 @@ func TestReadDomainValidation(t *testing.T) {
 		{name: "empty path", path: "", key: testProdDomainKey},
 		{name: "empty key", path: DefaultVaultPath, key: ""},
 		{name: "disallowed path", path: "kv/data/secrets", key: testProdDomainKey, want: ErrPathNotAllowed},
+		{name: "dot-segment traversal", path: DefaultVaultPath + "/../secret/data/foo", key: testProdDomainKey},
+		{name: "deep traversal", path: DefaultVaultPath + "/../../../secret/data/foo", key: testProdDomainKey},
+		{name: "encoded traversal", path: DefaultVaultPath + "/%2e%2e/secret/data/foo", key: testProdDomainKey},
+		{name: "double slash", path: DefaultVaultPath + "//extra", key: testProdDomainKey},
+		{name: "dot segment", path: DefaultVaultPath + "/./extra", key: testProdDomainKey},
+		{name: "leading slash", path: "/" + DefaultVaultPath, key: testProdDomainKey},
+		{name: "trailing slash", path: DefaultVaultPath + "/", key: testProdDomainKey},
+		{name: "backslash", path: DefaultVaultPath + "\\..\\secret", key: testProdDomainKey},
+		{name: "query string", path: DefaultVaultPath + "?foo=bar", key: testProdDomainKey},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,6 +133,76 @@ func TestReadDomainValidation(t *testing.T) {
 	}
 	if fake.calls != 0 {
 		t.Fatalf("Vault was called %d times for invalid/disallowed paths", fake.calls)
+	}
+}
+
+func TestReadDomainRejectsUnsafePathsWithoutCallingVault(t *testing.T) {
+	unsafePaths := []string{
+		DefaultVaultPath + "/../secret/data/foo",
+		DefaultVaultPath + "/../../../secret/data/foo",
+		DefaultVaultPath + "/%2e%2e/secret/data/foo",
+		DefaultVaultPath + "//extra",
+		DefaultVaultPath + "/./extra",
+		"/" + DefaultVaultPath,
+		DefaultVaultPath + "/",
+		DefaultVaultPath + "\\..\\secret",
+		DefaultVaultPath + "?foo=bar",
+	}
+	for _, path := range unsafePaths {
+		t.Run(path, func(t *testing.T) {
+			fake := &fakeVault{}
+			reader := newFakeReader(t, fake, VaultOptions{})
+			if _, err := reader.ReadDomain(context.Background(), path, testProdDomainKey); err == nil {
+				t.Fatal("expected unsafe path to be rejected")
+			}
+			if fake.calls != 0 {
+				t.Fatalf("Vault was called %d times for unsafe path %q", fake.calls, path)
+			}
+		})
+	}
+}
+
+func TestReadDomainRejectsOffAllowlistRedirect(t *testing.T) {
+	var outsideCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/" + DefaultVaultPath:
+			http.Redirect(w, r, "/v1/secret/data/outside", http.StatusTemporaryRedirect)
+		case "/v1/secret/data/outside":
+			outsideCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"data":{"prodDomain":"outside.example"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	reader, err := NewVaultReader(VaultOptions{
+		Address:           server.URL,
+		Token:             testToken,
+		Timeout:           time.Second,
+		AllowedVaultPaths: []string{DefaultVaultPath},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultReader: %v", err)
+	}
+	if _, err := reader.ReadDomain(context.Background(), DefaultVaultPath, testProdDomainKey); err == nil {
+		t.Fatal("expected redirect outside allowlist to be rejected")
+	}
+	if outsideCalls != 0 {
+		t.Fatalf("off-allowlist redirect target was requested %d times", outsideCalls)
+	}
+}
+
+func TestNormalizeVaultPath(t *testing.T) {
+	if got, err := normalizeVaultPath("kv/data/domains"); err != nil || got != DefaultVaultPath {
+		t.Fatalf("normalizeVaultPath(valid) = %q, %v", got, err)
+	}
+	for _, path := range []string{"", " kv/data/domains", "kv/data/domains/", "/kv/data/domains", "kv//data/domains", "kv/data/./domains", "kv/data/../domains", "kv/data/%2e%2e/x", `kv\data`} {
+		if _, err := normalizeVaultPath(path); err == nil {
+			t.Errorf("normalizeVaultPath(%q) returned nil error", path)
+		}
 	}
 }
 

@@ -42,8 +42,8 @@ type CertificateRequestSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Subdomain string `json:"subdomain,omitempty"`
 
-	// Vault path (e.g. kv/data/cert-info) to read additional metadata (optional)
-	// +kubebuilder:default="kv/data/domains"
+	// Vault path to read domain configuration from (optional; defaults to the
+	// operator's --default-vault-path, normally kv/data/domains)
 	VaultPath string `json:"vaultPath,omitempty"`
 
 	// IssuerRef is a reference to the issuer for this certificate.

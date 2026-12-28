@@ -36,4 +36,6 @@ const (
 	testWebCertName   = "web-cert-certificate"
 	testOtherFQDN     = "other.example.com"
 	testOtherMatch    = "Host(`other.example.com`)"
+	testManagedBy     = "homelab-alm"
+	testCustomIssuer  = "custom-issuer"
 )

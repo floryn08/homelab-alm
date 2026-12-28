@@ -132,6 +132,7 @@ spec:
 - Vault reads are limited to `--allowed-vault-paths` (default `kv/data/domains`, comma-separated prefixes; env `ALM_ALLOWED_VAULT_PATHS`). Set this when you use custom `vaultPath` values. Vault requests time out after `--vault-request-timeout` (default 15s). Set `VAULT_TOKEN_FILE` to read/refresh the token from a file.
 - Requests are re-reconciled every `--domain-refresh-interval` (default 1h) so Vault domain changes propagate without waiting for the default controller resync.
 - Other flags: `--default-vault-path`, `--default-issuer-name`, `--default-issuer-kind`, `--default-entrypoint`.
+- CRD upgrades: Helm does not upgrade files under `crds/` on `helm upgrade`; after upgrading from 1.5.34, apply `deployment/helm/crds/*.yaml` manually (or let Argo CD apply them) so the new `status.conditions`/`observedGeneration` schema is persisted.
 
 ## Development
 
