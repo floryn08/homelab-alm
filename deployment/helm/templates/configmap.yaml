@@ -1,7 +1,11 @@
-kind: ConfigMap
+{{- if not .Values.vault.configMapName }}
 apiVersion: v1
+kind: ConfigMap
 metadata:
-  name: {{ .Release.Name }}
-  namespace: {{ .Values.namespace }}
+  name: {{ include "homelab-alm.configMapName" . }}
+  namespace: {{ include "homelab-alm.namespace" . }}
+  labels:
+    {{- include "homelab-alm.labels" . | nindent 4 }}
 data:
-  VAULT_ADDR: http://vault.core-services.svc:8200
+  VAULT_ADDR: {{ .Values.vault.addr | quote }}
+{{- end }}

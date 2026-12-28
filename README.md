@@ -12,18 +12,20 @@ Instead of hardcoding domains everywhere, you store them once in Vault and refer
 
 ### Prerequisites
 
-- Kubernetes with cert-manager and Traefik v3
-- HashiCorp Vault with domain config at `kv/data/domains`
+- Kubernetes with the cert-manager and Traefik v3 CRDs installed
+- HashiCorp Vault with KV v2 enabled and domain config at `kv/data/domains`
 - ClusterIssuer named `ca-issuer` (or specify your own)
+- Vault Secrets Operator with a `VaultAuth` in the install namespace if using the chart's default `VaultStaticSecret` (for a pre-created Secret set `vault.staticSecret.enabled=false` and `vault.secretName=<existing-secret>`)
 
 ### Install
 
 ```bash
 helm install homelab-alm ./deployment/helm \
-  --set image=ghcr.io/floryn08/homelab-alm:v1.4.0 \
   --namespace homelab-alm-system \
   --create-namespace
 ```
+
+By default the chart creates a `VaultStaticSecret` at `<namespace>/<release>` that writes the operator Secret (default: release name). The Deployment reads the same resolved Secret name, including when `vault.staticSecret.destinationSecretName` is set. For a pre-created Secret, set `vault.staticSecret.enabled=false` and `vault.secretName=<existing-secret>`; the chart rejects setting `vault.secretName` while `staticSecret.enabled=true` so it cannot overwrite an existing Secret. To inject the token another way, set `vault.secretRef.enabled=false` and use `vault.extraEnv`. The default image is defined in `deployment/helm/values.yaml`; override it with `--set image=...`.
 
 ### Configure Vault
 
@@ -33,9 +35,34 @@ vault kv put kv/domains \
   stagingDomain=staging.example.com
 ```
 
-Set environment variables for the operator:
-- `VAULT_ADDR=https://vault.example.com:8200`
-- `VAULT_TOKEN=your-token`
+The operator needs `VAULT_ADDR` and a Vault token (`VAULT_TOKEN`). The chart injects `VAULT_ADDR` from `vault.addr` and the token from the referenced Secret.
+
+### Chart configuration
+
+Common values in `deployment/helm/values.yaml`:
+
+| Value | Default | Purpose |
+|-------|---------|---------|
+| `namespace` | `""` | Deprecated; empty uses `.Release.Namespace` |
+| `image` | `ghcr.io/floryn08/homelab-alm:1.5.34` | Operator image |
+| `vault.addr` | `http://vault.core-services.svc:8200` | `VAULT_ADDR` value |
+| `vault.secretName` | `""` | Existing Secret for BYO mode (requires `staticSecret.enabled=false`) |
+| `vault.secretRef.enabled` | `true` | Mount the operator Secret via `envFrom` |
+| `vault.configMapName` | release name | Existing ConfigMap instead of creating one |
+| `vault.staticSecret.enabled` | `true` | Create a `VaultStaticSecret` resource |
+| `vault.staticSecret.path` | `<namespace>/<release>` | Vault KV path for the Secret |
+| `vault.staticSecret.vaultAuthRef` | `vaultauth-<namespace>` | VSO `VaultAuth` reference |
+| `vault.staticSecret.destinationSecretName` | release name | Secret written by VSO; also consumed by the Deployment |
+| `vault.extraEnv` | `[]` | Additional environment variables |
+| `metrics.enabled` | `true` | Bind the metrics endpoint on `metrics.port` and render the Service |
+| `metrics.secure` | `false` | HTTPS metrics; requires a serving cert and adds TokenReview/SAR RBAC |
+| `leaderElection.enabled` | `false` | Enable leader election (adds lease RBAC) |
+| `replicaCount` | `1` | Keep at 1 unless leader election is enabled |
+| `resources` | requests 10m/32Mi, limits 200m/128Mi | Manager resources |
+
+The Deployment runs as non-root with a read-only root filesystem, disabled privilege escalation, dropped capabilities and the `RuntimeDefault` seccomp profile by default; override `securityContext`/`containerSecurityContext` only if your cluster requires it.
+
+**Upgrading from 1.5.34:** `namespace` now defaults to `""` (meaning `.Release.Namespace`) instead of `default`, and the `VaultStaticSecret` path follows `<namespace>/<release>`. If you relied on the old `default` namespace or path, set `namespace`/`vault.staticSecret.path` explicitly before upgrading, or apply the documented migration. `vault.secretName` now means a pre-existing Secret and requires `vault.staticSecret.enabled=false`; it is no longer used as the destination of a VaultStaticSecret.
 
 ## Usage
 
@@ -119,7 +146,7 @@ make deploy IMG=your-registry/homelab-alm:tag
 
 **Operator not working?**
 ```bash
-kubectl logs -n homelab-alm-system deployment/homelab-alm-controller-manager
+kubectl logs -n homelab-alm-system deployment/homelab-alm
 ```
 
 **Domain not found?**

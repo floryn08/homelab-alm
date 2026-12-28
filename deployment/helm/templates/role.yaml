@@ -1,8 +1,11 @@
+{{- if .Values.rbac.create }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ .Release.Name }}-role
+  name: {{ include "homelab-alm.clusterRoleName" . }}
+  labels:
+    {{- include "homelab-alm.labels" . | nindent 4 }}
 rules:
 - apiGroups:
   - networking.alm.homelab
@@ -33,24 +36,10 @@ rules:
   - get
   - patch
   - update
-- apiGroups: 
-  - traefik.io
-  resources: 
-    - ingressroutes
-  verbs: 
-    - get
-    - list
-    - watch
-    - create
-    - update
-    - patch
-    - delete
 - apiGroups:
-  - cert-manager.io
+  - traefik.io
   resources:
-  - certificates
-  - certificates/status
-  - certificates/finalizers
+  - ingressroutes
   verbs:
   - get
   - list
@@ -59,3 +48,44 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - cert-manager.io
+  resources:
+  - certificates
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+{{- if .Values.leaderElection.enabled }}
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+{{- end }}
+{{- if and .Values.metrics.enabled .Values.metrics.secure }}
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+{{- end }}
+{{- end }}

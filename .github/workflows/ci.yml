@@ -30,6 +30,15 @@ jobs:
       - name: Run unit tests
         run: make test
 
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+
+      - name: Test Helm chart rendering
+        run: |
+          chmod +x .github/ci-helpers/test-chart.sh
+          helm lint ./deployment/helm
+          .github/ci-helpers/test-chart.sh
+
       - name: Test results
         if: success()
         run: echo "✅ All tests and linting passed!"
