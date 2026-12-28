@@ -1,3 +1,9 @@
+## [1.5.36](https://github.com/floryn08/homelab-alm/compare/v1.5.35...v1.5.36) (2026-12-28)
+
+### Bug Fixes
+
+* **controller:** harden reconciliation, status conditions, and Vault access ([#54](https://github.com/floryn08/homelab-alm/issues/54)) ([7cbf768](https://github.com/floryn08/homelab-alm/commit/7cbf7681f2e26d391cd41eaa96782c6becde83b8))
+
 ## [1.5.35](https://github.com/floryn08/homelab-alm/compare/v1.5.34...v1.5.35) (2026-12-28)
 
 ### Bug Fixes
