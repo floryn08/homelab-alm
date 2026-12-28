@@ -12,18 +12,20 @@ Instead of hardcoding domains everywhere, you store them once in Vault and refer
 
 ### Prerequisites
 
-- Kubernetes with cert-manager and Traefik v3
-- HashiCorp Vault with domain config at `kv/data/domains`
+- Kubernetes with the cert-manager and Traefik v3 CRDs installed
+- HashiCorp Vault with KV v2 enabled and domain config at `kv/data/domains`
 - ClusterIssuer named `ca-issuer` (or specify your own)
+- Vault Secrets Operator with a `VaultAuth` in the install namespace if using the chart's default `VaultStaticSecret` (or set `vault.staticSecret.enabled=false` and provide your own Secret)
 
 ### Install
 
 ```bash
 helm install homelab-alm ./deployment/helm \
-  --set image=ghcr.io/floryn08/homelab-alm:v1.4.0 \
   --namespace homelab-alm-system \
   --create-namespace
 ```
+
+By default the chart stores the operator's Vault token in the release namespace under `<namespace>/<release>` via a `VaultStaticSecret`; override `vault.staticSecret.path`, `vault.staticSecret.vaultAuthRef`, `vault.addr`, or bring your own Secret with `vault.secretName`. The default image is defined in `deployment/helm/values.yaml`; override it with `--set image=...`.
 
 ### Configure Vault
 
@@ -33,9 +35,30 @@ vault kv put kv/domains \
   stagingDomain=staging.example.com
 ```
 
-Set environment variables for the operator:
-- `VAULT_ADDR=https://vault.example.com:8200`
-- `VAULT_TOKEN=your-token`
+The operator needs `VAULT_ADDR` and a Vault token (`VAULT_TOKEN`). The chart injects `VAULT_ADDR` from `vault.addr` and the token from the referenced Secret.
+
+### Chart configuration
+
+Common values in `deployment/helm/values.yaml`:
+
+| Value | Default | Purpose |
+|-------|---------|---------|
+| `namespace` | `""` | Deprecated; empty uses `.Release.Namespace` |
+| `image` | `ghcr.io/floryn08/homelab-alm:1.5.34` | Operator image |
+| `vault.addr` | `http://vault.core-services.svc:8200` | `VAULT_ADDR` value |
+| `vault.secretName` | release name | Existing Secret containing `VAULT_TOKEN` |
+| `vault.configMapName` | release name | Existing ConfigMap instead of creating one |
+| `vault.staticSecret.enabled` | `true` | Create a `VaultStaticSecret` resource |
+| `vault.staticSecret.path` | `<namespace>/<release>` | Vault KV path for the Secret |
+| `vault.staticSecret.vaultAuthRef` | `vaultauth-<namespace>` | VSO `VaultAuth` reference |
+| `vault.extraEnv` | `[]` | Additional environment variables |
+| `metrics.enabled` | `true` | Bind the metrics endpoint on `metrics.port` |
+| `metrics.secure` | `false` | HTTPS metrics (requires certificate/auth setup) |
+| `leaderElection.enabled` | `false` | Enable leader election (adds lease RBAC) |
+| `replicaCount` | `1` | Keep at 1 unless leader election is enabled |
+| `resources` | requests 10m/32Mi, limits 200m/128Mi | Manager resources |
+
+The Deployment runs as non-root with a read-only root filesystem, disabled privilege escalation, dropped capabilities and the `RuntimeDefault` seccomp profile by default; override `securityContext`/`containerSecurityContext` only if your cluster requires it.
 
 ## Usage
 
@@ -119,7 +142,7 @@ make deploy IMG=your-registry/homelab-alm:tag
 
 **Operator not working?**
 ```bash
-kubectl logs -n homelab-alm-system deployment/homelab-alm-controller-manager
+kubectl logs -n homelab-alm-system deployment/homelab-alm
 ```
 
 **Domain not found?**
