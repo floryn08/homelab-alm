@@ -21,6 +21,8 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -42,6 +44,7 @@ import (
 
 	networkingv1 "github.com/floryn08/homelab-alm/api/v1"
 	"github.com/floryn08/homelab-alm/internal/controller"
+	"github.com/floryn08/homelab-alm/internal/utils"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -71,7 +74,18 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var defaultVaultPath string
+	var allowedVaultPaths string
+	var defaultIssuerName string
+	var defaultIssuerKind string
+	var defaultEntrypoint string
+	var vaultRequestTimeout time.Duration
+	var domainRefreshInterval time.Duration
 	var tlsOpts []func(*tls.Config)
+	defaultAllowedVaultPaths := os.Getenv("ALM_ALLOWED_VAULT_PATHS")
+	if defaultAllowedVaultPaths == "" {
+		defaultAllowedVaultPaths = utils.DefaultVaultPath
+	}
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -89,6 +103,20 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.StringVar(&defaultVaultPath, "default-vault-path", utils.DefaultVaultPath,
+		"Default Vault KV v2 path used when a request omits spec.vaultPath")
+	flag.StringVar(&allowedVaultPaths, "allowed-vault-paths", defaultAllowedVaultPaths,
+		"Comma-separated Vault path prefixes the operator may read")
+	flag.StringVar(&defaultIssuerName, "default-issuer-name", controller.DefaultIssuerName,
+		"Default cert-manager issuer name")
+	flag.StringVar(&defaultIssuerKind, "default-issuer-kind", controller.DefaultIssuerKind,
+		"Default cert-manager issuer kind")
+	flag.StringVar(&defaultEntrypoint, "default-entrypoint", controller.DefaultEntrypoint,
+		"Default Traefik entrypoint")
+	flag.DurationVar(&vaultRequestTimeout, "vault-request-timeout", utils.DefaultRequestTimeout,
+		"Timeout for a single Vault request")
+	flag.DurationVar(&domainRefreshInterval, "domain-refresh-interval", controller.DefaultRequeueInterval,
+		"Interval after which requests are re-reconciled to pick up Vault domain changes")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -96,6 +124,22 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	vaultReader, err := utils.NewVaultReader(utils.VaultOptions{
+		Timeout:           vaultRequestTimeout,
+		AllowedVaultPaths: splitCommaList(allowedVaultPaths),
+	})
+	if err != nil {
+		setupLog.Error(err, "unable to initialize Vault reader")
+		os.Exit(1)
+	}
+	controllerOptions := controller.Options{
+		DefaultVaultPath:  defaultVaultPath,
+		DefaultIssuerName: defaultIssuerName,
+		DefaultIssuerKind: defaultIssuerKind,
+		DefaultEntrypoint: defaultEntrypoint,
+		RequeueAfter:      domainRefreshInterval,
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -210,15 +254,19 @@ func main() {
 	}
 
 	if err = (&controller.IngressRequestReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Vault:   vaultReader,
+		Options: controllerOptions,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "IngressRequest")
 		os.Exit(1)
 	}
 	if err = (&controller.CertificateRequestReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Vault:   vaultReader,
+		Options: controllerOptions,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "CertificateRequest")
 		os.Exit(1)
@@ -255,4 +303,15 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+func splitCommaList(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

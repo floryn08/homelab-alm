@@ -30,6 +30,9 @@ jobs:
       - name: Run unit tests
         run: make test
 
+      - name: Verify generated files are up to date
+        run: git diff --exit-code
+
       - name: Install Helm
         uses: azure/setup-helm@v5
 
@@ -38,6 +41,14 @@ jobs:
           chmod +x .github/ci-helpers/test-chart.sh
           helm lint ./deployment/helm
           .github/ci-helpers/test-chart.sh
+
+      - name: Lint and render Helm chart
+        run: |
+          helm lint ./deployment/helm
+          helm template ci ./deployment/helm --namespace ci-check >/dev/null
+
+      - name: Build container image
+        run: docker build -f deployment/Dockerfile -t homelab-alm:ci .
 
       - name: Test results
         if: success()

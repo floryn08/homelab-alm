@@ -42,8 +42,8 @@ type CertificateRequestSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Subdomain string `json:"subdomain,omitempty"`
 
-	// Vault path (e.g. kv/data/cert-info) to read additional metadata (optional)
-	// +kubebuilder:default="kv/data/domains"
+	// Vault path to read domain configuration from (optional; defaults to the
+	// operator's --default-vault-path, normally kv/data/domains)
 	VaultPath string `json:"vaultPath,omitempty"`
 
 	// IssuerRef is a reference to the issuer for this certificate.
@@ -63,12 +63,24 @@ type CertificateRequestStatus struct {
 	// The computed fully qualified domain name (FQDN)
 	FQDN string `json:"fqdn,omitempty"`
 
-	// True if the Certificate has been successfully created
+	// True when the generated Certificate is Ready
 	Ready bool `json:"ready,omitempty"`
+
+	// ObservedGeneration is the last generation reconciled
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Conditions represent the latest available observations of the request.
+	// +kubebuilder:validation:Optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="FQDN",type=string,JSONPath=`.status.fqdn`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // CertificateRequest is the Schema for the certificaterequests API.
 type CertificateRequest struct {

@@ -61,7 +61,7 @@ func TestBuildIngressRoute(t *testing.T) {
 				},
 			},
 			fqdn:            testFQDN,
-			wantEntrypoints: []string{defaultEntrypoint},
+			wantEntrypoints: []string{DefaultEntrypoint},
 			wantServiceName: testServiceName,
 			wantServicePort: testServicePort,
 		},
@@ -277,10 +277,10 @@ func TestTraefikIngressRouteStructure(t *testing.T) {
 	// Test that we can create IngressRoute with expected structure
 	route := &traefikv1alpha1.IngressRoute{
 		Spec: traefikv1alpha1.IngressRouteSpec{
-			EntryPoints: []string{defaultEntrypoint},
+			EntryPoints: []string{DefaultEntrypoint},
 			Routes: []traefikv1alpha1.Route{
 				{
-					Match: "Host(`example.com`)",
+					Match: "Host(" + "`" + testDomain + "`" + ")",
 					Kind:  routeKind,
 					Services: []traefikv1alpha1.Service{
 						{

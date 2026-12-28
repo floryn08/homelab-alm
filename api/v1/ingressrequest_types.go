@@ -25,8 +25,8 @@ import (
 
 // IngressRequestSpec defines the desired state of IngressRequest.
 type IngressRequestSpec struct {
-	// Vault path to read domain configuration from
-	// +kubebuilder:default="kv/data/domains"
+	// Vault path to read domain configuration from (optional; defaults to the
+	// operator's --default-vault-path, normally kv/data/domains)
 	VaultPath string `json:"vaultPath,omitempty"`
 
 	// The subdomain to prepend to the domain
@@ -85,13 +85,27 @@ type MiddlewareRef struct {
 
 // IngressRequestStatus defines the observed state of IngressRequest.
 type IngressRequestStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// The computed fully qualified domain name (FQDN)
 	FQDN string `json:"fqdn,omitempty"`
+
+	// True when the IngressRoute has been reconciled
+	Ready bool `json:"ready,omitempty"`
+
+	// ObservedGeneration is the last generation reconciled
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Conditions represent the latest available observations of the request.
+	// +kubebuilder:validation:Optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="FQDN",type=string,JSONPath=`.status.fqdn`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // IngressRequest is the Schema for the ingressrequests API.
 type IngressRequest struct {
