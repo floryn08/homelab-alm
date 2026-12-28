@@ -1,3 +1,9 @@
+## [1.5.37](https://github.com/floryn08/homelab-alm/compare/v1.5.36...v1.5.37) (2026-12-28)
+
+### Bug Fixes
+
+* **ci:** detect semantic-release v26 publish output so image and chart are released ([77eeb7c](https://github.com/floryn08/homelab-alm/commit/77eeb7c45fd3584c402af44261ed38146741a562))
+
 ## [1.5.36](https://github.com/floryn08/homelab-alm/compare/v1.5.35...v1.5.36) (2026-12-28)
 
 ### Bug Fixes
