@@ -1,129 +1,244 @@
-/*
-Copyright 2025.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
-
 package utils
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
-
-	vault "github.com/hashicorp/vault/api"
+	"time"
 )
 
-// TestVaultClientCreation validates that we can create a Vault client
-// This will catch breaking changes in the Vault API
-func TestVaultClientCreation(t *testing.T) {
-	config := vault.DefaultConfig()
-	if config == nil {
-		t.Fatal("vault.DefaultConfig() returned nil - Vault API may have changed")
-	}
+const testProdDomainKey = "prodDomain"
 
-	// The Error field should exist (even if nil)
-	_ = config.Error
+type fakeVault struct {
+	mu          sync.Mutex
+	lastToken   string
+	requestPath string
+	status      int
+	body        string
+	delay       time.Duration
+	calls       int
+}
 
-	// Should be able to create client (may fail without VAULT_ADDR, but API should work)
-	client, _ := vault.NewClient(config)
+func (f *fakeVault) handler(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.calls++
+	f.lastToken = r.Header.Get("X-Vault-Token")
+	f.requestPath = r.URL.Path
+	status, body, delay := f.status, f.body, f.delay
+	f.mu.Unlock()
 
-	// If client creation succeeded, verify Logical interface exists
-	if client != nil {
-		logical := client.Logical()
-		if logical == nil {
-			t.Error("client.Logical() returned nil - Vault API structure changed")
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
 		}
 	}
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if body == "" {
+		body = `{"data":{"data":{"prodDomain":"example.com"},"metadata":{"version":1}}}`
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
 }
 
-// TestVaultSecretStructure validates the Secret structure we depend on
-func TestVaultSecretStructure(t *testing.T) {
-	// Simulate a KV v2 secret response
-	secret := &vault.Secret{
-		Data: map[string]interface{}{
-			"data": map[string]interface{}{
-				"testKey": "testValue",
-			},
-			"metadata": map[string]interface{}{
-				"version": 1,
-			},
-		},
+func newFakeReader(t *testing.T, fake *fakeVault, opts VaultOptions) *VaultReader {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	t.Cleanup(server.Close)
+	if opts.Address == "" {
+		opts.Address = server.URL
 	}
-
-	// Test that we can access nested data (KV v2 format)
-	if secret.Data == nil {
-		t.Fatal("Secret.Data is nil")
+	if opts.Token == "" {
+		opts.Token = "test-token"
 	}
-
-	data, ok := secret.Data["data"].(map[string]interface{})
-	if !ok {
-		t.Fatal("Secret.Data['data'] is not map[string]interface{} - KV v2 structure changed")
+	if opts.Timeout == 0 {
+		opts.Timeout = time.Second
 	}
-
-	value, ok := data["testKey"].(string)
-	if !ok {
-		t.Fatal("Secret data value is not string - type assertion changed")
+	if len(opts.AllowedVaultPaths) == 0 {
+		opts.AllowedVaultPaths = []string{DefaultVaultPath}
 	}
+	reader, err := NewVaultReader(opts)
+	if err != nil {
+		t.Fatalf("NewVaultReader: %v", err)
+	}
+	return reader
+}
 
-	if value != "testValue" {
-		t.Errorf("Expected 'testValue', got '%s'", value)
+func TestReadDomainSuccess(t *testing.T) {
+	fake := &fakeVault{}
+	reader := newFakeReader(t, fake, VaultOptions{})
+
+	value, err := reader.ReadDomain(context.Background(), DefaultVaultPath, testProdDomainKey)
+	if err != nil {
+		t.Fatalf("ReadDomain returned error: %v", err)
+	}
+	if value != "example.com" {
+		t.Fatalf("value = %q, want example.com", value)
+	}
+	if fake.requestPath != "/v1/kv/data/domains" {
+		t.Errorf("request path = %q", fake.requestPath)
+	}
+	if fake.lastToken != "test-token" {
+		t.Errorf("token header = %q", fake.lastToken)
 	}
 }
 
-// TestGetDomainFromVaultErrorHandling validates error handling paths
-func TestGetDomainFromVaultErrorHandling(t *testing.T) {
+func TestReadDomainValidation(t *testing.T) {
+	fake := &fakeVault{}
+	reader := newFakeReader(t, fake, VaultOptions{})
+
 	tests := []struct {
-		name      string
-		path      string
-		key       string
-		wantError bool
+		name string
+		path string
+		key  string
+		want error
 	}{
-		{
-			name:      "empty path",
-			path:      "",
-			key:       "domain",
-			wantError: true,
-		},
-		{
-			name:      "empty key",
-			path:      "kv/data/domains",
-			key:       "",
-			wantError: true,
-		},
-		{
-			name:      "valid inputs structure",
-			path:      "kv/data/domains",
-			key:       "prodDomain",
-			wantError: false, // We expect error from vault connection, but validation should pass
-		},
+		{name: "empty path", path: "", key: testProdDomainKey},
+		{name: "empty key", path: DefaultVaultPath, key: ""},
+		{name: "disallowed path", path: "kv/data/secrets", key: testProdDomainKey, want: ErrPathNotAllowed},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := GetDomainFromVault(tt.path, tt.key)
-
-			if tt.wantError && err == nil {
-				t.Error("Expected error for invalid input, got nil")
-			}
-
-			if !tt.wantError && err == nil {
-				t.Error("Expected vault connection error in test environment")
-			}
-
-			// All calls should return an error (either validation or connection)
-			// This just ensures the function doesn't panic
+			_, err := reader.ReadDomain(context.Background(), tt.path, tt.key)
 			if err == nil {
-				t.Log("Unexpected success - Vault might be configured in test env")
+				t.Fatal("expected error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
 			}
 		})
 	}
+	if fake.calls != 0 {
+		t.Fatalf("Vault was called %d times for invalid/disallowed paths", fake.calls)
+	}
+}
+
+func TestReadDomainParsingErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		key  string
+	}{
+		{name: "missing data field", body: `{"data":{"other":"x"}}`, key: testProdDomainKey},
+		{name: "non-map data", body: `{"data":{"data":"nope"}}`, key: testProdDomainKey},
+		{name: "missing key", body: `{"data":{"data":{"other":"x"}}}`, key: testProdDomainKey},
+		{name: "non-string value", body: `{"data":{"data":{"prodDomain":123}}}`, key: testProdDomainKey},
+		{name: "empty value", body: `{"data":{"data":{"prodDomain":"  "}}}`, key: testProdDomainKey},
+		{name: "null secret", body: `{"data":null}`, key: testProdDomainKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeVault{body: tt.body}
+			reader := newFakeReader(t, fake, VaultOptions{})
+			if _, err := reader.ReadDomain(context.Background(), DefaultVaultPath, tt.key); err == nil {
+				t.Fatal("expected parsing error, got nil")
+			}
+		})
+	}
+}
+
+func TestReadDomainContextTimeout(t *testing.T) {
+	fake := &fakeVault{delay: 500 * time.Millisecond}
+	reader := newFakeReader(t, fake, VaultOptions{Timeout: 50 * time.Millisecond})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := reader.ReadDomain(ctx, DefaultVaultPath, testProdDomainKey)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 400*time.Millisecond {
+		t.Fatalf("ReadDomain took %v, expected timeout near 50ms", elapsed)
+	}
+}
+
+func TestReadDomainTokenFileReload(t *testing.T) {
+	fake := &fakeVault{}
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokenPath, []byte("first-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	t.Cleanup(server.Close)
+	reader, err := NewVaultReader(VaultOptions{
+		Address:           server.URL,
+		TokenFile:         tokenPath,
+		Timeout:           time.Second,
+		AllowedVaultPaths: []string{DefaultVaultPath},
+	})
+	if err != nil {
+		t.Fatalf("NewVaultReader: %v", err)
+	}
+	if _, err := reader.ReadDomain(context.Background(), DefaultVaultPath, testProdDomainKey); err != nil {
+		t.Fatal(err)
+	}
+	if fake.lastToken != "first-token" {
+		t.Fatalf("first token = %q", fake.lastToken)
+	}
+	if err := os.WriteFile(tokenPath, []byte("second-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadDomain(context.Background(), DefaultVaultPath, testProdDomainKey); err != nil {
+		t.Fatal(err)
+	}
+	if fake.lastToken != "second-token" {
+		t.Fatalf("second token = %q", fake.lastToken)
+	}
+}
+
+func TestReadDomainHTTPError(t *testing.T) {
+	body := `{"errors":["permission denied"]}`
+	fake := &fakeVault{status: http.StatusForbidden, body: body}
+	reader := newFakeReader(t, fake, VaultOptions{})
+	_, err := reader.ReadDomain(context.Background(), DefaultVaultPath, testProdDomainKey)
+	if err == nil {
+		t.Fatal("expected HTTP error")
+	}
+	if !strings.Contains(err.Error(), "failed to read secret") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestNormalizeAllowedPaths(t *testing.T) {
+	got := normalizeAllowedPaths([]string{" kv/data/domains/ ", DefaultVaultPath, ""})
+	if len(got) != 1 || got[0] != DefaultVaultPath {
+		t.Fatalf("normalizeAllowedPaths = %#v", got)
+	}
+	if got := normalizeAllowedPaths(nil); len(got) != 1 || got[0] != DefaultVaultPath {
+		t.Fatalf("default allowed paths = %#v", got)
+	}
+}
+
+func TestPathAllowedPrefixBoundary(t *testing.T) {
+	reader := &VaultReader{allowedVaultPaths: normalizeAllowedPaths([]string{DefaultVaultPath})}
+	if !reader.pathAllowed(DefaultVaultPath) || !reader.pathAllowed(DefaultVaultPath+"/extra") {
+		t.Error("expected allowed path and subpath")
+	}
+	if reader.pathAllowed("kv/data/domains-evil") {
+		t.Error("prefix without path boundary must not be allowed")
+	}
+}
+
+func ExampleVaultReader() {
+	reader, err := NewVaultReader(VaultOptions{Timeout: time.Second, AllowedVaultPaths: []string{DefaultVaultPath}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	_ = reader
+	fmt.Println(DefaultVaultPath)
+	// Output: kv/data/domains
 }

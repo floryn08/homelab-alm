@@ -60,7 +60,7 @@ func TestBuildCertificate(t *testing.T) {
 			},
 			fqdn:     testFQDN,
 			wantName: "ca-issuer",
-			wantKind: defaultIssuerKind,
+			wantKind: DefaultIssuerKind,
 		},
 		{
 			name: "custom issuer",
@@ -74,18 +74,18 @@ func TestBuildCertificate(t *testing.T) {
 					DomainKey:  testDomainKey,
 					Subdomain:  testSubdomain,
 					IssuerName: testLetsEncrypt,
-					IssuerKind: "Issuer",
+					IssuerKind: testIssuerKind,
 				},
 			},
 			fqdn:     testFQDN,
 			wantName: testLetsEncrypt,
-			wantKind: "Issuer",
+			wantKind: testIssuerKind,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cert := reconciler.buildCertificate(tt.cr, tt.fqdn)
+			cert := reconciler.buildCertificate(tt.cr, tt.fqdn, testDomain)
 
 			// Validate cert-manager API structure
 			if cert == nil {
@@ -129,14 +129,14 @@ func TestCertManagerObjectReference(t *testing.T) {
 	// Test that we can create an IssuerReference with expected fields
 	ref := cmmeta.IssuerReference{
 		Name:  testIssuerName,
-		Kind:  defaultIssuerKind,
+		Kind:  DefaultIssuerKind,
 		Group: "",
 	}
 
 	if ref.Name != testIssuerName {
 		t.Error("IssuerReference.Name field changed")
 	}
-	if ref.Kind != defaultIssuerKind {
+	if ref.Kind != DefaultIssuerKind {
 		t.Error("IssuerReference.Kind field changed")
 	}
 

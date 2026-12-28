@@ -28,4 +28,12 @@ const (
 	testServicePort   = "http"
 	testSvcName       = "test-svc"
 	testTLSSecretName = "my-tls-secret"
+	testIssuerKind    = "Issuer"
+	testDomain        = "example.com"
+	testWebSubdomain  = "web"
+	testWebFQDN       = "web.example.com"
+	testWebMatch      = "Host(`web.example.com`)"
+	testWebCertName   = "web-cert-certificate"
+	testOtherFQDN     = "other.example.com"
+	testOtherMatch    = "Host(`other.example.com`)"
 )

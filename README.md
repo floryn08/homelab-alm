@@ -125,6 +125,14 @@ spec:
 | `tls.certResolver` | No | Traefik cert resolver |
 | `middlewares` | No | List of Traefik middlewares |
 
+## Controller behavior
+
+- Every request has a `Ready` condition with reason/message, `status.observedGeneration`, and a `Ready` boolean. `CertificateRequest` becomes Ready only when the generated cert-manager `Certificate` has its `Ready` condition set; `IngressRequest` becomes Ready when its `IngressRoute` is reconciled.
+- Generated Certificate/IngressRoute resources are adopted only when controlled by the request; existing unrelated resources with the same name are not overwritten. Existing labels/annotations on owned children are preserved and unchanged specs are not rewritten.
+- Vault reads are limited to `--allowed-vault-paths` (default `kv/data/domains`, comma-separated prefixes; env `ALM_ALLOWED_VAULT_PATHS`). Set this when you use custom `vaultPath` values. Vault requests time out after `--vault-request-timeout` (default 15s). Set `VAULT_TOKEN_FILE` to read/refresh the token from a file.
+- Requests are re-reconciled every `--domain-refresh-interval` (default 1h) so Vault domain changes propagate without waiting for the default controller resync.
+- Other flags: `--default-vault-path`, `--default-issuer-name`, `--default-issuer-kind`, `--default-entrypoint`.
+
 ## Development
 
 ```bash
