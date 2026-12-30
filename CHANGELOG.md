@@ -1,3 +1,9 @@
+## [1.5.39](https://github.com/floryn08/homelab-alm/compare/v1.5.38...v1.5.39) (2026-12-30)
+
+### Reverts
+
+* Revert "chore(renovate): hold k8s.io v0.38 until controller-runtime supports it" ([05c0618](https://github.com/floryn08/homelab-alm/commit/05c061889881aa2d4a9be1f239c1063a0b9437db))
+
 ## [1.5.38](https://github.com/floryn08/homelab-alm/compare/v1.5.37...v1.5.38) (2026-12-30)
 
 ### Bug Fixes
