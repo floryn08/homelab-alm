@@ -8,12 +8,6 @@
   "reviewers": ["floryn08"],
   "packageRules": [
     {
-      "description": "k8s.io v0.38 moved managedfields TypeConverter to structured-merge-diff/v7, which controller-runtime v0.25.3 does not support yet (module build failure). Remove this rule once controller-runtime releases support for k8s 0.38.",
-      "matchManagers": ["gomod"],
-      "matchPackageNames": ["k8s.io/**"],
-      "allowedVersions": "<0.38.0"
-    },
-    {
       "matchManagers": ["gomod"],
       "groupName": "go dependencies",
       "prBodyNotes": [
