@@ -3,7 +3,7 @@
 namespace: ""
 
 # Image configuration
-image: ghcr.io/floryn08/homelab-alm:1.5.37
+image: ghcr.io/floryn08/homelab-alm:1.5.38
 imagePullPolicy: IfNotPresent
 imagePullSecrets: []
 

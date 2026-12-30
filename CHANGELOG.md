@@ -1,3 +1,9 @@
+## [1.5.38](https://github.com/floryn08/homelab-alm/compare/v1.5.37...v1.5.38) (2026-12-30)
+
+### Bug Fixes
+
+* **deps:** update critical dependencies ([#50](https://github.com/floryn08/homelab-alm/issues/50)) ([7fd6e9c](https://github.com/floryn08/homelab-alm/commit/7fd6e9c7f434f14eb2dd43b57e44c25cf2fd8aab))
+
 ## [1.5.37](https://github.com/floryn08/homelab-alm/compare/v1.5.36...v1.5.37) (2026-12-28)
 
 ### Bug Fixes
