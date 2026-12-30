@@ -2,6 +2,16 @@ apiVersion: v1
 entries:
   homelab-alm:
   - apiVersion: v2
+    appVersion: 1.5.38
+    created: "2026-12-30T11:23:12.068660877Z"
+    description: A Helm chart for Kubernetes
+    digest: 534c607d2ae06b281a003b19d825031a3d80e75cda20565b4490a0fad4fed939
+    name: homelab-alm
+    type: application
+    urls:
+    - https://github.com/floryn08/homelab-alm/releases/download/homelab-alm-1.5.38/homelab-alm-1.5.38.tgz
+    version: 1.5.38
+  - apiVersion: v2
     appVersion: 1.5.37
     created: "2026-12-28T19:32:27.092878775Z"
     description: A Helm chart for Kubernetes
@@ -441,4 +451,4 @@ entries:
     urls:
     - https://github.com/floryn08/homelab-alm/releases/download/homelab-alm-1.0.1/homelab-alm-1.0.1.tgz
     version: 1.0.1
-generated: "2026-12-28T19:32:27.093079995Z"
+generated: "2026-12-30T11:23:12.068994964Z"
